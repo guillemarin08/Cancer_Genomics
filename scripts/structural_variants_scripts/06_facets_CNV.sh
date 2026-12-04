@@ -3,8 +3,8 @@
 #SBATCH --partition=pibu_el8
 #SBATCH --nodes=1
 #SBATCH --ntasks-per-node=1
-#SBATCH --mem=16G
-#SBATCH --time=02:00:00
+#SBATCH --mem=64G
+#SBATCH --time=04:00:00
 #SBATCH --account=class-407009-ws-2026
 ##SBATCH --reservation=class-407009-2026-12-10   # remove one '#' on a class day
 #SBATCH --output=/data/users/gmaringarcia/Cancer_Genomics/logs/structural_variants/facets_%j.o
@@ -28,13 +28,17 @@ COUNTS="$COURSE_DIR/facets/AD2881__AD2882.snp_pileup.gz"
 FACETS_SIF="$COURSE_DIR/containers/facets-suite-dev.img"
 
 # Output definitions
-OUT_DIR="$BASE_DIR/output/structural_variants/06_facets"
+SV_DIR="$BASE_DIR/output/structural_variants"
+OUT_DIR="$SV_DIR/06_facets"
 mkdir -p "$OUT_DIR"
+
+# the wrapper writes to a path relative to the working directory
+cd "$SV_DIR"
 
 apptainer exec --bind /data "$FACETS_SIF" run-facets-wrapper.R \
   --counts-file "$COUNTS" \
   --sample-id AD2881__AD2882 \
-  --directory "$OUT_DIR" \
+  --directory 06_facets \
   --genome hg38 \
   --purity-cval 1000 \
   --cval 500 \
@@ -42,4 +46,4 @@ apptainer exec --bind /data "$FACETS_SIF" run-facets-wrapper.R \
   --everything \
   --verbose
 
-ls -l "$OUT_DIR"
+ls -lR "$OUT_DIR"

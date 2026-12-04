@@ -4,7 +4,7 @@
 #SBATCH --nodes=1
 #SBATCH --ntasks-per-node=6
 #SBATCH --mem=48G
-#SBATCH --time=06:00:00
+#SBATCH --time=24:00:00
 #SBATCH --account=class-407009-ws-2026
 ##SBATCH --reservation=class-407009-2026-12-10   # remove one '#' on a class day
 #SBATCH --output=/data/users/gmaringarcia/Cancer_Genomics/logs/structural_variants/manta_%j.o
@@ -35,7 +35,6 @@ RUN_DIR="$OUT_DIR/manta_run"
 SOMATIC_VCF="$OUT_DIR/AD2881_AD2882.manta.somatic.PASS.vcf.gz"
 
 mkdir -p "$OUT_DIR"
-rm -rf "$RUN_DIR"   # configManta.py refuses an existing run directory
 
 MANTA="apptainer exec --bind /data $MANTA_SIF"
 BCFTOOLS="apptainer exec --bind /data $BCFTOOLS_SIF bcftools"
@@ -45,12 +44,17 @@ CONFIG=$($MANTA bash -c 'for d in /opt/manta/bin /usr/local/bin /usr/bin /manta/
 if [ -z "$CONFIG" ]; then echo "configManta.py not found in the container" >&2; exit 1; fi
 echo "Using $CONFIG"
 
-# Step 1: configure
-$MANTA python2 "$CONFIG" \
-  --normalBam "$NORMAL_BAM" \
-  --tumorBam "$TUMOR_BAM" \
-  --referenceFasta "$REF_FA" \
-  --runDir "$RUN_DIR"
+# Step 1: configure (only on the first run; if the run directory exists,
+# runWorkflow.py resumes the workflow and skips the tasks already completed)
+if [ ! -f "$RUN_DIR/runWorkflow.py" ]; then
+  $MANTA python2 "$CONFIG" \
+    --normalBam "$NORMAL_BAM" \
+    --tumorBam "$TUMOR_BAM" \
+    --referenceFasta "$REF_FA" \
+    --runDir "$RUN_DIR"
+else
+  echo "Resuming existing Manta run in $RUN_DIR"
+fi
 
 # Step 2: run
 $MANTA python2 "$RUN_DIR/runWorkflow.py" -m local -j 6 -g 44
