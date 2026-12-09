@@ -1,9 +1,14 @@
-# To do:
-Multiqc report adjustments and and workflow proof read.
+# Cancer Genomics: somatic variant calling, structural variants and mutational signatures
 
-# Course
+**Course project, Cancer Genomics, Autumn Semester 2026, University of Bern** (team of three)
 
-**Cancer Genomics, Autumn Semester 2026, University of Bern**
+## Highlights
+
+- Tumor/normal whole-exome pipeline (HCC1395 vs HCC1395 BL) following GATK best practices: BWA-MEM2, MarkDuplicates, BQSR, Mutect2 with gnomAD and a panel of normals, FilterMutectCalls.
+- QC at every step (FastQC, fastp, Picard/GATK metrics, hybrid-selection metrics, MultiQC): de-duplicated target coverage of 114x (tumor) and 84x (normal).
+- 132 high-confidence somatic variants (PASS) in HCC1395.
+- Head and neck (tongue) tumor AD2881: VEP/ClinVar annotation and variant prioritization against known cancer genes, somatic structural variants with DELLY and Manta, copy number, purity and ploidy with FACETS, and mutational signatures with MutationalPatterns.
+- All steps run as SLURM jobs with Apptainer containers on the IBU HPC cluster.
 
 ## Authors
 
@@ -32,9 +37,13 @@ All analyses were performed using fixed software versions.
 | samtools | 1.21 |
 | GATK | 4.6.2.0 |
 | bcftools | 1.19 |
-| R | TODO |
-
-TODO: signature packages (e.g. `MutationalPatterns`, `BSgenome`)
+| R | 4.3.2 |
+| MutationalPatterns, BSgenome (hg19, hg38) | Bioconductor |
+| Ensembl VEP | 116 |
+| DELLY | 2.8.2 |
+| Manta | 1.6.0 |
+| wally | 0.9.2 |
+| FACETS (facets-suite) | course container |
 
 ## Workflow of Analysis
 
@@ -228,26 +237,41 @@ All the scripts for this part are located in [`scripts/mutational_signatures_scr
    Run [`00_install_genomes.sh`](scripts/mutational_signatures_scripts/00_install_genomes.sh).
 
    - **Description**\
-   TODO: what is installed (e.g. BSgenome hg38/hg19 package) and where. The installed reference files (~6 GB) are in `scripts/mutational_signatures_scripts/reference/` and are not tracked in git.
+   Installs the Bioconductor reference genomes `BSgenome.Hsapiens.UCSC.hg19` and `BSgenome.Hsapiens.UCSC.hg38` (R 4.3.2), needed to get the trinucleotide context of each mutation. The installed reference files (~6 GB) are in `scripts/mutational_signatures_scripts/reference/` and are not tracked in git.
 
 2. **Mutational signatures on example data** \
    Run [`01_signatures_examples.sh`](scripts/mutational_signatures_scripts/01_signatures_examples.sh), which calls [`01_signatures_examples.R`](scripts/mutational_signatures_scripts/01_signatures_examples.R).
 
    - **Description**\
-   TODO
-
-   - **Main findings**\
-   TODO
+   Loads the VCFs of the nine example samples, builds the 96-channel (trinucleotide context) mutation matrix, plots the mutation spectra and profiles, and fits them to the COSMIC reference signatures.
 
 3. **Mutational signatures of the tongue tumor AD2881** \
    Run [`02_signatures_AD2881.sh`](scripts/mutational_signatures_scripts/02_signatures_AD2881.sh), which calls [`02_signatures_AD2881.R`](scripts/mutational_signatures_scripts/02_signatures_AD2881.R).
 
    - **Description**\
-   TODO
+   Loads the PASS SNVs of AD2881 (hg38), builds and plots its 96-channel mutation profile, and estimates the contribution of the COSMIC reference signatures by signature refitting.
 
-   - **Main findings**\
-   TODO
 
+### Third Part: Variant annotation and prioritization (AD2881)
+
+Scripts in [`scripts/variant_annotation_scripts/`](scripts/variant_annotation_scripts/):
+
+1. [`01_PASS_filter_AD2881.sh`](scripts/variant_annotation_scripts/01_PASS_filter_AD2881.sh): keep only `FILTER == PASS` variants and count SNVs and indels per chromosome.
+2. [`02_VEP_annotation_AD2881.sh`](scripts/variant_annotation_scripts/02_VEP_annotation_AD2881.sh): annotate with Ensembl VEP 116 (`--everything`, `--pick`) and ClinVar.
+3. [`03_filter_vep_AD2881.sh`](scripts/variant_annotation_scripts/03_filter_vep_AD2881.sh): keep variants with HIGH/MODERATE impact, deleterious SIFT or damaging PolyPhen, or pathogenic ClinVar class.
+4. [`04_variant_prioritization_AD2881.sh`](scripts/variant_annotation_scripts/04_variant_prioritization_AD2881.sh) / [`.R`](scripts/variant_annotation_scripts/04_variant_prioritization_AD2881.R): summary plots, overlap with known cancer genes and ranking of candidate driver variants.
+
+### Fourth Part: Structural variants and copy number (AD2881 vs AD2882)
+
+Scripts in [`scripts/structural_variants_scripts/`](scripts/structural_variants_scripts/):
+
+1. [`00_inspect_inputs.sh`](scripts/structural_variants_scripts/00_inspect_inputs.sh): check BAM headers, reference and container tools.
+2. [`01_delly_somatic_SV.sh`](scripts/structural_variants_scripts/01_delly_somatic_SV.sh): somatic SV calling with DELLY 2.8.2 (`delly sr` + somatic `delly filter`).
+3. [`02_manta_somatic_SV.sh`](scripts/structural_variants_scripts/02_manta_somatic_SV.sh): somatic SV calling with Manta 1.6.0.
+4. [`03_VEP_annotation_SV.sh`](scripts/structural_variants_scripts/03_VEP_annotation_SV.sh): genes overlapped by each PASS SV (VEP 116).
+5. [`04_compare_SV_callers.sh`](scripts/structural_variants_scripts/04_compare_SV_callers.sh) / [`.R`](scripts/structural_variants_scripts/04_compare_SV_callers.R): SVs shared by both callers (matching breakpoints), known cancer genes hit, summary plots.
+6. [`05_wally_plots.sh`](scripts/structural_variants_scripts/05_wally_plots.sh): read-level plots of selected SVs in tumor and normal with wally 0.9.2.
+7. [`06_facets_CNV.sh`](scripts/structural_variants_scripts/06_facets_CNV.sh): allele-specific copy number, tumor purity and ploidy with FACETS.
 
 ## Folder Structure
 
