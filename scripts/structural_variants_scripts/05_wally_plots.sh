@@ -10,12 +10,13 @@
 #SBATCH --output=/data/users/gmaringarcia/Cancer_Genomics/logs/structural_variants/wally_%j.o
 #SBATCH --error=/data/users/gmaringarcia/Cancer_Genomics/logs/structural_variants/wally_%j.e
 
-# Read-level plots of the selected somatic SVs with wally 0.9.2 (course
-# container), tumor (top) and normal (bottom) BAM. Regions come from
-# wally_regions.tsv (step 04): short SVs in one window, large SVs and
-# translocations as two windows side by side (one per breakpoint).
-#   -p paired-end view (discordant pairs coloured by orientation)
-#   -c / -u show soft-clips and supplementary (split-read) alignments
+# Read-level plots of every somatic PASS SV with wally 0.9.2 (course
+# container): tumor AD2881 (top) and normal AD2882 (bottom). Regions come from
+# wally_regions.tsv (step 04). Short SVs are shown in one window; large SVs and
+# translocations as two windows side by side, one per breakpoint (-s 2).
+# Each SV gets a small BED file whose name column is the SV id, so the PNG is
+# named after the SV (e.g. SV01_INV.png).
+#   -p paired-end view, -c soft-clips, -u supplementary (split-read) alignments
 
 # Define directories and input files
 BASE_DIR="/data/users/gmaringarcia/Cancer_Genomics"
@@ -33,18 +34,22 @@ OUT_DIR="$BASE_DIR/output/structural_variants/05_wally"
 mkdir -p "$OUT_DIR"
 cd "$OUT_DIR"   # wally writes the PNGs to the working directory
 
-# column positions in wally_regions.tsv
+# column positions in wally_regions.tsv (awk keeps empty fields)
 header=$(head -1 "$REGIONS")
 col() { echo "$header" | tr '\t' '\n' | grep -nx "$1" | cut -d: -f1; }
 C_ID=$(col plot_id); C_REG=$(col region); C_N=$(col n_windows)
 
-tail -n +2 "$REGIONS" | while IFS=$'\t' read -r -a f; do
-  id=${f[$((C_ID-1))]}; region=${f[$((C_REG-1))]}; n=${f[$((C_N-1))]}
-  echo "Plotting $id: $region"
-  mkdir -p "$id"
-  ( cd "$id" && apptainer exec --bind /data "$WALLY_SIF" wally region \
-      -g "$REF_FA" -r "$region" -s "$n" -p -c -u -x 1600 \
-      "$TUMOR_BAM" "$NORMAL_BAM" )
+tail -n +2 "$REGIONS" | awk -F'\t' -v ci="$C_ID" -v cr="$C_REG" -v cn="$C_N" '{print $ci "|" $cr "|" $cn}' |
+while IFS='|' read -r id region n; do
+  bed="$OUT_DIR/$id.bed"; : > "$bed"
+  for r in ${region//,/ }; do
+    chr=${r%:*}; se=${r##*:}
+    printf "%s\t%s\t%s\t%s\n" "$chr" "${se%-*}" "${se#*-}" "$id" >> "$bed"
+  done
+  echo "Plotting $id ($n window(s)): $region"
+  apptainer exec --bind /data "$WALLY_SIF" wally region \
+    -g "$REF_FA" -R "$bed" -s "$n" -p -c -u -x 1600 \
+    "$TUMOR_BAM" "$NORMAL_BAM" || echo "wally failed for $id" >&2
 done
 
-ls -R "$OUT_DIR"
+ls -l "$OUT_DIR"/*.png
