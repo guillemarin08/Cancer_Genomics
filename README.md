@@ -272,6 +272,9 @@ Scripts in [`scripts/structural_variants_scripts/`](scripts/structural_variants_
 5. [`04_compare_SV_callers.sh`](scripts/structural_variants_scripts/04_compare_SV_callers.sh) / [`.R`](scripts/structural_variants_scripts/04_compare_SV_callers.R): SVs shared by both callers (matching breakpoints), known cancer genes hit, summary plots.
 6. [`05_wally_plots.sh`](scripts/structural_variants_scripts/05_wally_plots.sh): read-level plots of selected SVs in tumor and normal with wally 0.9.2.
 7. [`06_facets_CNV.sh`](scripts/structural_variants_scripts/06_facets_CNV.sh): allele-specific copy number, tumor purity and ploidy with FACETS.
+8. [`06b_facets_CNV_autosomes.sh`](scripts/structural_variants_scripts/06b_facets_CNV_autosomes.sh): FACETS again on autosomes only (male sample; checks that chrX does not set the purity).
+
+Results, figures and critical evaluation of this part: [`scripts/structural_variants_scripts/README.md`](scripts/structural_variants_scripts/README.md).
 
 ## Folder Structure
 
