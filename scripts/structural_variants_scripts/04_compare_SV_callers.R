@@ -4,8 +4,9 @@
 #
 # - reads the PASS somatic VCFs of both callers
 # - represents every SV by its two breakpoints (chr1:pos1, chr2:pos2) and type
-# - calls an SV "shared" when the other caller has an SV of the same type with
-#   both breakpoints within TOL bp
+# - calls an SV "shared" when the other caller has an SV on the same
+#   chromosomes with both breakpoints within TOL bp (type may differ: Manta
+#   writes inversions as BND pairs)
 # - adds the genes hit by each SV (VEP output, step 03) and flags known cancer
 #   genes (course cancerGeneList.txt)
 # - writes summary tables, plots, and the regions to plot with wally (step 05)
@@ -28,7 +29,7 @@ plotdir <- file.path(outdir, "plots")
 dir.create(plotdir, recursive = TRUE, showWarnings = FALSE)
 
 TOL <- 500            # max. breakpoint distance (bp) to call two SVs the same
-N_WALLY <- 10         # number of SVs to plot with wally
+N_WALLY <- 30         # max. number of SVs to plot with wally
 WALLY_FLANK <- 500    # bp shown on each side of a breakpoint
 WALLY_MAX_SPAN <- 20000  # SVs shorter than this are shown in one window
 
@@ -85,12 +86,17 @@ read_sv_vcf <- function(file, caller) {
 
 # ---- matching between callers -----------------------------------------------
 
+# Same event = same chromosomes and both breakpoints within TOL bp. The type
+# is not required to match: Manta 1.6 writes inversions (and some other
+# rearrangements) as pairs of breakends (BND), where DELLY writes INV/DEL/DUP.
+# Insertions have no second breakpoint and must be insertions in both.
 match_calls <- function(a, b) {
   vapply(seq_len(nrow(a)), function(i) {
     x <- a[i]
-    hit <- b[TYPE == x$TYPE & chr1 == x$chr1 & chr2 == x$chr2 &
+    hit <- b[chr1 == x$chr1 & chr2 == x$chr2 &
                abs(pos1 - x$pos1) <= TOL &
-               (x$SVTYPE == "INS" | abs(pos2 - x$pos2) <= TOL)]
+               ((x$SVTYPE == "INS" & SVTYPE == "INS") |
+                (x$SVTYPE != "INS" & SVTYPE != "INS" & abs(pos2 - x$pos2) <= TOL))]
     if (nrow(hit) == 0) NA_character_ else hit$event[1]
   }, character(1))
 }
@@ -196,13 +202,13 @@ p <- ggplot(chr_counts, aes(chr, N, fill = caller)) + geom_col(position = "dodge
 save_plot(p, "03_sv_breakpoints_per_chromosome", w = 10)
 
 # ---- regions for wally (step 05) --------------------------------------------
-# priority: shared SVs hitting a cancer gene, then other shared SVs by size,
-# then Manta-only SVs hitting a cancer gene
+# every somatic PASS SV (shared SVs once, with the DELLY coordinates), shared
+# SVs first, then SVs hitting a known cancer gene
 cand <- rbind(
   shared[, .(source = "shared", TYPE, chr1, pos1, chr2, pos2, SIZE, CANCER_GENES, GENES = ALL_GENES)],
-  manta[is.na(match_other) & CANCER_GENES != "",
-        .(source = "Manta only", TYPE, chr1, pos1, chr2, pos2, SIZE, CANCER_GENES, GENES)])
-cand <- cand[order(-(CANCER_GENES != ""), source != "shared", -fcoalesce(SIZE, 1e9))]
+  delly[is.na(match_other), .(source = "DELLY only", TYPE, chr1, pos1, chr2, pos2, SIZE, CANCER_GENES, GENES)],
+  manta[is.na(match_other), .(source = "Manta only", TYPE, chr1, pos1, chr2, pos2, SIZE, CANCER_GENES, GENES)])
+cand <- cand[order(source != "shared", -(CANCER_GENES != ""), chr_index(chr1), pos1)]
 cand <- head(cand, N_WALLY)
 if (nrow(cand) > 0) {
   cand[, plot_id := sprintf("SV%02d_%s", .I, gsub("[^A-Za-z]", "", TYPE))]
