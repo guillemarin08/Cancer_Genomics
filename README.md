@@ -7,7 +7,7 @@
 - Tumor/normal whole-exome pipeline (HCC1395 vs HCC1395 BL) following GATK best practices: BWA-MEM2, MarkDuplicates, BQSR, Mutect2 with gnomAD and a panel of normals, FilterMutectCalls.
 - QC at every step (FastQC, fastp, Picard/GATK metrics, hybrid-selection metrics, MultiQC): de-duplicated target coverage of 114x (tumor) and 84x (normal).
 - 132 high-confidence somatic variants (PASS) in HCC1395.
-- Head and neck (tongue) tumor AD2881: VEP/ClinVar annotation and variant prioritization against known cancer genes, somatic structural variants with DELLY and Manta, copy number, purity and ploidy with FACETS, and mutational signatures with MutationalPatterns.
+- Head and neck (tongue) tumor AD2881: VEP/ClinVar annotation and variant prioritization against known cancer genes, somatic structural variants with DELLY and Manta, copy number, purity, ploidy and clonality with FACETS, and mutational signatures with MutationalPatterns.
 - All steps run as SLURM jobs with Apptainer containers on the IBU HPC cluster.
 
 ## Authors
@@ -22,7 +22,7 @@ The goal of this course project was to analyze cancer genomic data.
 - **Part 1 (variant calling):** whole-exome sequencing (WES) data from paired cell lines
   - Tumor: triple-negative breast cancer HCC1395
   - Normal: matched normal HCC1395 BL
-- **Part 2 (mutational signatures):** primary tongue tumor `AD2881` and paired adjacent normal tongue tissue `AD2882`, from a patient with clinically early-stage (T2N0M0) tongue cancer (ENA `ERP147586`)
+- **Parts 2–4 (mutational signatures, variant annotation and prioritization, structural variants and copy number):** primary tongue tumor `AD2881` and paired adjacent normal tongue tissue `AD2882`, from a patient with clinically early-stage (T2N0M0) tongue cancer (ENA `ERP147586`)
 
 ## Software and Tool Versions
 
@@ -254,12 +254,62 @@ All the scripts for this part are located in [`scripts/mutational_signatures_scr
 
 ### Third Part: Variant annotation and prioritization (AD2881)
 
-Scripts in [`scripts/variant_annotation_scripts/`](scripts/variant_annotation_scripts/):
+All the scripts for this part are located in [`scripts/variant_annotation_scripts/`](scripts/variant_annotation_scripts/). The sample is the primary tongue squamous cell carcinoma `AD2881` (whole-genome sequencing, GATK best practices, hg38). Create `logs/variant_annotation/` once, then submit the scripts in order with `sbatch myscript.sh`:
 
-1. [`01_PASS_filter_AD2881.sh`](scripts/variant_annotation_scripts/01_PASS_filter_AD2881.sh): keep only `FILTER == PASS` variants and count SNVs and indels per chromosome.
-2. [`02_VEP_annotation_AD2881.sh`](scripts/variant_annotation_scripts/02_VEP_annotation_AD2881.sh): annotate with Ensembl VEP 116 (`--everything`, `--pick`) and ClinVar.
-3. [`03_filter_vep_AD2881.sh`](scripts/variant_annotation_scripts/03_filter_vep_AD2881.sh): keep variants with HIGH/MODERATE impact, deleterious SIFT or damaging PolyPhen, or pathogenic ClinVar class.
-4. [`04_variant_prioritization_AD2881.sh`](scripts/variant_annotation_scripts/04_variant_prioritization_AD2881.sh) / [`.R`](scripts/variant_annotation_scripts/04_variant_prioritization_AD2881.R): summary plots, overlap with known cancer genes and ranking of candidate driver variants.
+1. **Keep PASS variants** \
+   Run [`01_PASS_filter_AD2881.sh`](scripts/variant_annotation_scripts/01_PASS_filter_AD2881.sh).
+
+   - **Description**\
+   Keeps variants with `FILTER = PASS` (`bcftools view -f PASS`) and counts SNVs and indels per chromosome.
+
+   - **Main findings**\
+   All 4,878 variants of the provided VCF already had `FILTER = PASS`, so nothing was removed. The step was kept as a check and for the counts.
+
+2. **Annotation with VEP** \
+   Run [`02_VEP_annotation_AD2881.sh`](scripts/variant_annotation_scripts/02_VEP_annotation_AD2881.sh).
+
+   - **Description**\
+   Ensembl VEP 116 (course container, offline cache, GRCh38) with `--everything` (impact, variant class, SIFT, PolyPhen, gnomAD frequencies, ...) and ClinVar as custom annotation (`CLNSIG`, `CLNREVSTAT`, `CLNDN`). `--pick` reports one consequence per variant (the most severe one), so every variant is counted once.
+
+   - **Main findings**\
+   4,737 variants were annotated: 4,109 SNVs and 628 indels or other classes. The remaining 141 variants lie on decoy contigs (`chrUn_..._decoy`), which have no annotation, and were skipped by VEP. Over about 2,900 Mb of genome this is roughly 1.6 mutations per Mb. Exome studies of head and neck squamous cell carcinoma report non-synonymous mutation rates between 0.43 and 17.1 per Mb (mean 3.3; Stransky et al., *Science* 2011). Our genome-wide rate is not directly comparable with an exome rate, but it places AD2881 at the low end of the range. The low tumor content of the sample (about 30 %) also lowers the number of mutations that can be called.
+
+3. **Filtering with filter_vep** \
+   Run [`03_filter_vep_AD2881.sh`](scripts/variant_annotation_scripts/03_filter_vep_AD2881.sh).
+
+   - **Description**\
+   Filter recommended in the course. A variant is kept if at least one of these is true:
+     - `IMPACT is HIGH or IMPACT is MODERATE`: the variant changes the protein (stop gained, frameshift, splice site, missense, in-frame indel);
+     - `SIFT match deleterious or PolyPhen match probably_damaging`: the amino acid change is predicted to damage the protein;
+     - `ClinVar_CLNSIG match pathogenic`: the variant is reported as pathogenic. `match` also keeps `likely_pathogenic` and `conflicting_classifications_of_pathogenicity`.
+
+   - **Main findings**\
+   21 of the 4,737 variants (0.4 %) passed the filter.
+
+4. **Summary plots and candidate ranking** \
+   Run [`04_variant_prioritization_AD2881.sh`](scripts/variant_annotation_scripts/04_variant_prioritization_AD2881.sh), which calls [`04_variant_prioritization_AD2881.R`](scripts/variant_annotation_scripts/04_variant_prioritization_AD2881.R).
+
+   - **Description**\
+   The R script splits the VEP `Extra` column into fields and makes the same plots for all variants and for the filtered ones (`output/variant_annotation/04_prioritization/plots/`): variant classes, consequences, consequence by class, variants per chromosome by impact, impact against gnomAD frequency, ClinVar classes and SIFT/PolyPhen scores. The filtered variants are compared with the course list of cancer genes (`cancerGeneList.txt`, OncoKB), including the role of each gene (oncogene or tumor suppressor). Each filtered variant gets a simple score to help the ranking: +3 if the gene is a known cancer gene, +2 for HIGH and +1 for MODERATE impact, +1 for SIFT deleterious, +1 for PolyPhen probably damaging, +2 for ClinVar pathogenic, +1 if rare or absent in gnomAD (< 0.1 %), and −2 if common in gnomAD (≥ 1 %), since a common variant in a somatic call set is more likely a missed germline variant. The ranked list (`candidates_ranked.tsv`) was a starting point; the final choice was checked by hand.
+
+   - **Main findings**\
+   5 of the 21 filtered variants fall in known cancer genes: TP53 (tumor suppressor), TERT (oncogene), FGFR1 (oncogene), CDKN2A (tumor suppressor) and RNF213 (no role given in the list). None of the 21 has a gnomAD frequency of 1 % or more.
+
+   ![Consequences of all annotated variants](docs/variant_annotation/all_02_consequence.png)
+
+   **Top 3 candidate variants**
+
+   | Gene (role) | Variant | Consequence / impact | SIFT / PolyPhen | ClinVar | gnomAD AF |
+   |---|---|---|---|---|---|
+   | TP53 (TSG) | chr17:7,674,894 G>A, c.637C>T, p.Arg213Ter | stop gained / HIGH | – | Pathogenic | 1.4·10⁻⁶ |
+   | TERT (oncogene) | chr5:1,295,113 G>A, promoter C228T | upstream gene variant / MODIFIER | – | Likely pathogenic | 1.3·10⁻⁴ |
+   | CDKN2A (TSG) | chr9:21,974,771, c.52_57del, p.Thr18_Ala19del | in-frame deletion / MODERATE | – | – | absent |
+
+   *TP53 p.Arg213Ter.* A stop codon in the DNA-binding domain truncates the protein, so this tumor suppressor loses its function. ClinVar classifies it as pathogenic, among others for squamous cell carcinoma of the head and neck, and it is almost absent from gnomAD. Loss-of-function TP53 mutations are found in nearly all smoking-related head and neck carcinomas (TCGA, *Nature* 2015).
+
+   *TERT promoter C228T.* VEP labels it as an upstream variant with MODIFIER impact; it passed the filter only through the ClinVar criterion. Its position corresponds to the C228T hotspot of the TERT promoter (chr5:1,295,228 in hg19), which creates a new ETS binding site and reactivates TERT transcription, so the tumor cells can keep their telomeres. The mutation fits the site: TERT promoter mutations are frequent in oral cavity carcinomas and concentrate in the tongue (Killela et al., *PNAS* 2013; Chang et al., *Head & Neck* 2017). This variant also shows a limit of an impact-only filter, which would have missed it.
+
+   *CDKN2A p.Thr18_Ala19del.* An in-frame deletion of two residues in p16INK4a (canonical transcript ENST00000304494), the second tumor suppressor most often inactivated in head and neck carcinoma, together with TP53 (TCGA, *Nature* 2015). The evidence is weaker than for the other two: the variant is not in ClinVar or gnomAD, and SIFT/PolyPhen do not score indels. It was preferred over FGFR1 p.Glu467Lys (SIFT deleterious with low confidence, PolyPhen benign, ClinVar of uncertain significance) and RNF213 p.Asp2508Asn (tolerated and benign by both predictors), which look like passenger mutations.
 
 ### Fourth Part: Structural variants and copy number (AD2881 vs AD2882)
 
@@ -273,6 +323,7 @@ Scripts in [`scripts/structural_variants_scripts/`](scripts/structural_variants_
 6. [`05_wally_plots.sh`](scripts/structural_variants_scripts/05_wally_plots.sh): read-level plots of selected SVs in tumor and normal with wally 0.9.2.
 7. [`06_facets_CNV.sh`](scripts/structural_variants_scripts/06_facets_CNV.sh): allele-specific copy number, tumor purity and ploidy with FACETS.
 8. [`06b_facets_CNV_autosomes.sh`](scripts/structural_variants_scripts/06b_facets_CNV_autosomes.sh): FACETS again on autosomes only (male sample; checks that chrX does not set the purity).
+9. [`07_clonality_CCF.sh`](scripts/structural_variants_scripts/07_clonality_CCF.sh) / [`.R`](scripts/structural_variants_scripts/07_clonality_CCF.R): optional bonus step, cancer cell fraction of every somatic SNV and clustering into clones.
 
 Results, figures and critical evaluation of this part: [`scripts/structural_variants_scripts/README.md`](scripts/structural_variants_scripts/README.md).
 
@@ -286,6 +337,9 @@ Cancer_Genomics/
 │   ├── bwa-mem2.sif
 │   ├── gatk_4.6.2.0.sif
 │   └── multiqc_1.32.sif
+├── docs/                 (figures used in the README files)
+│   ├── structural_variants/
+│   └── variant_annotation/
 ├── input/
 │   ├── alignments/
 │   ├── bwa_idx/
@@ -323,6 +377,13 @@ Cancer_Genomics/
     │   ├── 02_signatures_AD2881.R
     │   ├── 02_signatures_AD2881.sh
     │   └── reference/            (installed genomes, not tracked in git)
+    ├── structural_variants_scripts/   (individual part, see its README.md)
+    ├── variant_annotation_scripts/
+    │   ├── 01_PASS_filter_AD2881.sh
+    │   ├── 02_VEP_annotation_AD2881.sh
+    │   ├── 03_filter_vep_AD2881.sh
+    │   ├── 04_variant_prioritization_AD2881.R
+    │   └── 04_variant_prioritization_AD2881.sh
     └── variant_calling_scripts/
         ├── 01a_fastQC_raw_reads_normal.sh
         ├── 01b_fastQC_raw_reads_tumor.sh
