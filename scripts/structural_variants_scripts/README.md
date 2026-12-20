@@ -29,6 +29,7 @@ Run the scripts in this folder in order with `sbatch` (create `logs/structural_v
 | [`05_wally_plots.sh`](05_wally_plots.sh) | read-level plot of every PASS SV, tumor above normal, paired-end view with clipped and supplementary reads |
 | [`06_facets_CNV.sh`](06_facets_CNV.sh) | FACETS, two-pass (purity cval 1000, cval 500), hg38, full output (QC, arm and gene level) |
 | [`06b_facets_CNV_autosomes.sh`](06b_facets_CNV_autosomes.sh) | same as 06 after removing chrX/chrY from the pileup (male sample, see below) |
+| [`07_clonality_CCF.sh`](07_clonality_CCF.sh) / [`.R`](07_clonality_CCF.R) | optional bonus step: cancer cell fraction of every somatic SNV and clustering into clones (binomial mixture) |
 
 Two SVs were considered the same event when they lie on the same chromosomes and both breakpoints are within 500 bp. The SV type is not required to match, because Manta 1.6 reports inversions as pairs of breakends (BND) where DELLY reports `INV`. Manta writes both mates of a breakend, so mates were merged into one event.
 
@@ -113,19 +114,56 @@ Genes of interest (gene-level output; `cf` = fraction of all cells carrying the 
 | 9p21 | CDKN2A | 2 / 1 | – | diploid, no LOH |
 | 7p, 4q | EGFR, FAT1 | 2 / 1 | – | diploid |
 
-The arm-level table reports chrX as a homozygous deletion. This is an artefact: the patient is male, so chrX has one copy in tumor and normal and no heterozygous SNPs; at gene level FACETS gives it total copy number 1, minor copy number 0 and `cf` = 0.30, exactly the purity. To test whether chrX was setting the purity, FACETS was run again on autosomes only (06b). Purity (0.30), ploidy (2.1) and the cellular fractions of all gains were unchanged; only the altered fraction dropped to 0.17 because chrX was no longer counted. The purity estimate is therefore not driven by chrX.
+The arm-level table reports chrX as a homozygous deletion. This is an artefact: the patient is male, so chrX has one copy in tumor and normal and no heterozygous SNPs; at gene level FACETS gives it total copy number 1, minor copy number 0 and `cf` = 0.30, exactly the purity. To test whether chrX was setting the purity, FACETS was run again on autosomes only (06b). Purity (0.30), ploidy (2.1) and the cellular fractions of all gains were unchanged; only the altered fraction dropped to 0.17 because chrX was no longer counted. The purity estimate is therefore not driven by chrX, but the SNV allele frequencies below suggest it is still too high.
+
+### Tumor heterogeneity and clonality (bonus step)
+
+For every somatic SNV the cancer cell fraction (CCF) was computed from its allele frequency, the FACETS purity and the local copy number, assuming one mutated copy:
+
+CCF = VAF x (p x tcn + 2 x (1 - p)) / (p x m), with p = purity and m = 1.
+
+The SNVs were then clustered with a binomial mixture fitted by EM, the model behind PyClone and sciClone: instead of treating each CCF as a fixed point, the likelihood models the read counts of each site, so a mutation covered by 60 reads weighs more than one covered by 20. The likelihood is conditioned on at least 3 alternative reads, because sites below that threshold cannot be called at all and would otherwise bias low-CCF clusters upwards. The number of clusters was chosen by BIC among one to five.
+
+2,444 autosomal SNVs passed the depth filters (depth >= 20, >= 3 alt reads). BIC clearly selects two clusters (8,784 against 8,986 for one and 8,800 for three):
+
+| Cluster | CCF | SNVs | Share | Median VAF | Median depth |
+|---|---|---|---|---|---|
+| 1 | 1.46 | 111 | 8 % | 0.243 | 39 |
+| 2 | 0.59 | 2,333 | 92 % | 0.111 | 40 |
+
+![CCF clusters](../../docs/structural_variants/02_ccf_clusters.png)
+
+The dominant cluster does not sit at CCF 1, which is where the truncal mutations of a tumor should be. The VAF histogram shows the same thing directly: its mode is at 0.091, not at the 0.15 expected for a clonal heterozygous mutation at purity 0.30.
+
+![VAF histogram](../../docs/structural_variants/01_vaf_histogram.png)
+
+Taking the 1,671 SNVs that lie on diploid segments (tcn 2, lcn 1), where a clonal heterozygous mutation has VAF = p / 2, the mode of the VAF distribution gives a purity of 0.18 and the median 0.22. This is an estimate independent of FACETS, and it agrees with the cellular fractions that FACETS itself assigned to the gains (0.14-0.19).
+
+Driver mutations (95 % intervals from the binomial uncertainty of the VAF):
+
+| Mutation | Depth | VAF | Local tcn | CCF (95 % interval) |
+|---|---|---|---|---|
+| TP53 p.Arg213Ter | 32 | 0.156 | 5 | 1.51 (0.60-2.99) |
+| TERT promoter C228T | 38 | 0.105 | 3 | 0.81 (0.28-1.77) |
+| CDKN2A p.Thr18_Ala19del | 53 | 0.170 | 2 | 1.13 (0.58-1.91) |
+
+All three are compatible with being clonal, but the intervals are too wide to exclude a subclonal origin: at this purity and a depth of 30-50 reads, each driver rests on 4 to 9 alternative reads. The TP53 estimate is the least reliable of the three, because it sits on the 17p segment that FACETS flagged as an unfocal, subclonal amplification, so its local copy number is itself uncertain.
 
 ## Discussion and critical evaluation
 
-**Copy number.** The gains of 3q (PIK3CA/SOX2/TP63), 5p (TERT), 8q (MYC) and 11q13 (CCND1/FADD) are the regions most often gained in head and neck squamous cell carcinoma. Their cellular fractions (0.14–0.19) are below the purity (0.30), and this stayed the same without chrX, so they are best read as subclonal: present in roughly 45–65 % of the tumor cells. Two results connect with the point mutations of the group part. The 5p gain adds to the TERT promoter mutation C228T (chr5:1,295,113 G>A) found with VEP. The TP53 stop-gain p.Arg213Ter is not accompanied by LOH of 17p; the only change there is a weak subclonal amplification that FACETS itself flags, so no second hit of TP53 is seen at the copy-number level. CDKN2A is diploid without LOH, so its in-frame deletion is the only hit found in that gene (promoter methylation was not assessed).
+**Copy number and purity.** The gains of 3q (PIK3CA/SOX2/TP63), 5p (TERT), 8q (MYC) and 11q13 (CCND1/FADD) are the regions most often gained in head and neck squamous cell carcinoma. FACETS puts their cellular fractions at 0.14-0.19, below the purity it reports (0.30), which taken at face value would make them subclonal. The SNV data argue instead that the purity is overestimated. The mode of the VAF distribution on diploid segments gives a purity near 0.18-0.22, and with a purity of about 0.20 both observations line up: the gains reach a cellular fraction of 0.19 / 0.20, that is essentially all tumor cells, and the dominant SNV cluster moves from CCF 0.59 to about 0.89. The simplest reading of the sample is therefore one dominant clone carrying both the gains and the bulk of the point mutations, not a tumor in which almost everything is subclonal. The small cluster at CCF 1.46 (2.2 after rescaling) is most likely made of mutations present on two copies, which breaks the one-mutated-copy assumption of the CCF formula.
 
-**Purity limits the analysis.** With 30 % tumor cells a clonal heterozygous change is carried by only about 15 % of the reads, and subclonal events by fewer. The logR changes are small (the gains barely rise above zero in the top panel of the FACETS plot), single-copy losses and small subclonal events are hard to separate from noise, and the 21 % altered genome is probably a lower bound. A clonal heterozygous SNV should have a VAF near 0.15 in this sample, which can be checked against the VAFs of the prioritized variants.
+Two caveats keep this from being a proof. The rescaling assumes that most somatic SNVs of a tumor are truncal, which is usual but not guaranteed, and low-VAF calls in a low-purity sample can also be enriched in artefacts that Mutect2 did not filter. What makes the purity explanation more convincing is that two independent measurements, the cellular fractions of the copy number segments and the allele frequencies of the SNVs, point at the same value.
+
+Two results connect with the point mutations of the group part. The 5p gain adds to the TERT promoter mutation C228T (chr5:1,295,113 G>A) found with VEP. The TP53 stop-gain p.Arg213Ter is not accompanied by LOH of 17p; the only change there is a weak subclonal amplification that FACETS itself flags, so no second hit of TP53 is seen at the copy-number level. CDKN2A is diploid without LOH, so its in-frame deletion is the only hit found in that gene (promoter methylation was not assessed).
+
+**Low purity limits everything.** With 20-30 % tumor cells a clonal heterozygous change is carried by only about 10-15 % of the reads, and subclonal events by fewer. The logR changes are small (the gains barely rise above zero in the top panel of the FACETS plot), single-copy losses and small subclonal events are hard to separate from noise, and the 21 % altered genome is probably a lower bound. The same limit explains why the CCF intervals of the three drivers span almost the whole range, and why the SV callers below find so little.
 
 **SV callers disagree.** DELLY and Manta share one event out of 7 and 10. Both work close to their detection limit at this purity, they use different evidence (DELLY: paired-end and split-read clustering with genotyping of both samples; Manta: local assembly of candidate regions) and different somatic models. Most calls of either tool fall into one of two groups in the read plots: the same signal is present in the normal (SV10, SV14, SV02, SV08), pointing to germline variants or systematic artefacts that passed the somatic filters, or the breakpoints sit in regions that are hard to map (centromeres, acrocentric short arms, subtelomeres, an alternative contig). Part of the discrepancy with the normal comes from mapping quality: the callers ignore low-MAPQ reads that wally (minimum MAPQ 1) still shows. A panel of normals for SVs and an exclude list for Manta (only DELLY used one) would remove much of this noise.
 
 **Choices that affect the result.** The 500 bp matching tolerance is generous for precise calls but small for imprecise ones; it did not change the overlap here (the shared inversion matched within 71 bp). FACETS results depend on the segmentation parameters; the two passes gave the same purity and ploidy, which supports the fit. The wally review is visual and qualitative, so the classification above is a ranking of confidence, not a validation; orthogonal confirmation (PCR across the breakpoints, long reads) would be needed for any SV to be reported clinically.
 
-**Overall.** AD2881 is a near-diploid tumor of low purity with few somatic SVs and a copy-number profile typical of head and neck squamous cell carcinoma. Its biology is better explained by the point mutations (TP53 loss of function, TERT promoter activation, CDKN2A) and the subclonal gains than by structural rearrangements.
+**Overall.** AD2881 is a near-diploid tumor of low purity (0.30 by FACETS, closer to 0.20 by the SNV allele frequencies) with few somatic SVs and a copy-number profile typical of head and neck squamous cell carcinoma. Once the purity is corrected, the sample looks like a single dominant clone carrying the gains of 3q, 5p, 8q, 9q and 11q together with the bulk of the point mutations. Its biology is better explained by those point mutations (TP53 loss of function, TERT promoter activation, CDKN2A) and by the arm-level gains than by structural rearrangements.
 
 ## Main output files
 
@@ -137,3 +175,4 @@ The arm-level table reports chrX as a homozygous deletion. This is an artefact: 
 | `output/structural_variants/05_wally/SV*.png` | read-level plots |
 | `output/structural_variants/06_facets/AD2881__AD2882/` | FACETS summary, QC, segments, arm- and gene-level calls, plots |
 | `output/structural_variants/06b_facets_autosomes/AD2881__AD2882_autosomes/` | FACETS on autosomes only |
+| `output/structural_variants/07_clonality/` | per-SNV VAF and CCF, cluster table, BIC, driver CCF, plots |
