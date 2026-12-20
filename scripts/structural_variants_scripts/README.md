@@ -29,7 +29,7 @@ Run the scripts in this folder in order with `sbatch` (create `logs/structural_v
 | [`05_wally_plots.sh`](05_wally_plots.sh) | read-level plot of every PASS SV, tumor above normal, paired-end view with clipped and supplementary reads |
 | [`06_facets_CNV.sh`](06_facets_CNV.sh) | FACETS, two-pass (purity cval 1000, cval 500), hg38, full output (QC, arm and gene level) |
 | [`06b_facets_CNV_autosomes.sh`](06b_facets_CNV_autosomes.sh) | same as 06 after removing chrX/chrY from the pileup (male sample, see below) |
-| [`07_clonality_CCF.sh`](07_clonality_CCF.sh) / [`.R`](07_clonality_CCF.R) | optional bonus step: cancer cell fraction of every somatic SNV and clustering into clones (binomial mixture) |
+| [`07_clonality_CCF.sh`](07_clonality_CCF.sh) / [`.R`](07_clonality_CCF.R) | cancer cell fraction of every somatic SNV and clustering into clones (binomial mixture) |
 
 Two SVs were considered the same event when they lie on the same chromosomes and both breakpoints are within 500 bp. The SV type is not required to match, because Manta 1.6 reports inversions as pairs of breakends (BND) where DELLY reports `INV`. Manta writes both mates of a breakend, so mates were merged into one event.
 
@@ -116,7 +116,7 @@ Genes of interest (gene-level output; `cf` = fraction of all cells carrying the 
 
 The arm-level table reports chrX as a homozygous deletion. This is an artefact: the patient is male, so chrX has one copy in tumor and normal and no heterozygous SNPs; at gene level FACETS gives it total copy number 1, minor copy number 0 and `cf` = 0.30, exactly the purity. To test whether chrX was setting the purity, FACETS was run again on autosomes only (06b). Purity (0.30), ploidy (2.1) and the cellular fractions of all gains were unchanged; only the altered fraction dropped to 0.17 because chrX was no longer counted. The purity estimate is therefore not driven by chrX, but the SNV allele frequencies below suggest it is still too high.
 
-### Tumor heterogeneity and clonality (bonus step)
+### Tumor heterogeneity and clonality
 
 For every somatic SNV the cancer cell fraction (CCF) was computed from its allele frequency, the FACETS purity and the local copy number, assuming one mutated copy:
 
